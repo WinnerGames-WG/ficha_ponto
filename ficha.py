@@ -88,7 +88,7 @@ dias = {}
 
 # Banco de dados: um registro por funcionário, mês (AAAA-MM) e dia
 CAMPOS_HORA = ["entrada", "saida_int", "volta_int", "saida_final"]
-CAMPOS = ["status"] + CAMPOS_HORA + ["trabalhados", "extras", "faltas", "noturno", "extra_noturno", "horas_100"]
+CAMPOS = ["status"] + CAMPOS_HORA + ["trabalhados", "extras", "faltas", "noturno", "extra_noturno", "horas_100", "extra_not_100"]
 
 def abrir_banco():
     conexao = sqlite3.connect(caminho_na_pasta("ficha_ponto.db"))
@@ -109,8 +109,20 @@ def abrir_banco():
                 noturno INTEGER NOT NULL,
                 extra_noturno INTEGER NOT NULL,
                 horas_100 INTEGER NOT NULL,
+                extra_not_100 INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (funcionario, mes, dia)
             )""")
+        # Bancos criados antes da coluna extra_not_100: cria e converte os feriados já gravados
+        colunas = [linha[1] for linha in conexao.execute("PRAGMA table_info(registros)")]
+        if "extra_not_100" not in colunas:
+            conexao.execute("BEGIN")
+            conexao.execute("ALTER TABLE registros ADD COLUMN extra_not_100 INTEGER NOT NULL DEFAULT 0")
+            conexao.execute("""
+                UPDATE registros SET
+                    extra_not_100 = noturno + extra_noturno,
+                    horas_100 = MAX(trabalhados - noturno - extra_noturno, 0),
+                    noturno = 0, extra_noturno = 0
+                WHERE status = 'FERIADO'""")
     return conexao
 
 try:
@@ -362,10 +374,11 @@ def mostrar_tabela():
             f"{reg['faltas']//60}h{reg['faltas']%60:02d}",
             f"{reg['noturno']//60}h{reg['noturno']%60:02d}",
             f"{reg['extra_noturno']//60}h{reg['extra_noturno']%60:02d}",
-            f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-"
+            f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-",
+            f"{reg['extra_not_100']//60}h{reg['extra_not_100']%60:02d}" if reg['extra_not_100'] > 0 else "-"
         ])
     print(tabulate(tabela, headers=["Dia","Status","Entrada","Saída Int.","Volta Int.","Saída Final",
-                                    "Trabalhadas","Extra Dia","Faltas","Noturno","Extra Not.","Horas 100%"], tablefmt="grid"))
+                                    "Trabalhadas","Extra Dia","Faltas","Noturno","Extra Not.","Horas 100%","Extra Not. 100%"], tablefmt="grid"))
 
 class PDF(FPDF):
     def header(self):
@@ -392,8 +405,8 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     pdf.ln(2)
 
     colunas = ["Dia","Status","Entrada","Saída Int.","Volta Int.","Saída Final",
-               "Trabalhadas","Extra Dia","Faltas","Noturno","Extra Not.","Horas 100%"]
-    larguras = [10, 18, 14, 16, 16, 16, 19, 15, 15, 15, 17, 19]
+               "Trabalhadas","Extra Dia","Faltas","Noturno","Extra Not.","Horas 100%","Extra Not. 100%"]
+    larguras = [8, 16, 13, 14, 14, 16, 17, 14, 12, 13, 15, 16, 22]
 
     def formatar_hora(h):
         if isinstance(h, time):
@@ -413,7 +426,7 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
 
     cabecalho()
 
-    total_trab = total_ext = total_falt = total_not = total_ext_not = total_100 = 0
+    total_trab = total_ext = total_falt = total_not = total_ext_not = total_100 = total_not_100 = 0
     qtd_feriados = qtd_folgas = 0
     fill = False
 
@@ -441,7 +454,8 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
             f"{reg['faltas']//60}h{reg['faltas']%60:02d}",
             f"{reg['noturno']//60}h{reg['noturno']%60:02d}",
             f"{reg['extra_noturno']//60}h{reg['extra_noturno']%60:02d}",
-            f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-"
+            f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-",
+            f"{reg['extra_not_100']//60}h{reg['extra_not_100']%60:02d}" if reg['extra_not_100'] > 0 else "-"
         ]
 
         total_trab += reg['trabalhados']
@@ -450,6 +464,7 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
         total_not += reg['noturno']
         total_ext_not += reg['extra_noturno']
         total_100 += reg['horas_100']
+        total_not_100 += reg['extra_not_100']
 
         pdf.set_fill_color(240, 240, 240) if fill else pdf.set_fill_color(255, 255, 255)
         for i, dado in enumerate(linha):
@@ -466,7 +481,8 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     pdf.cell(0, 6, f"Total Faltas: {total_falt//60}h{total_falt%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Noturno (hora reduzida de 52min30s, sem o extra noturno): {total_not//60}h{total_not%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Extra Noturno (hora reduzida de 52min30s): {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Horas 100% (Feriados): {total_100//60}h{total_100%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Horas 100% (Feriados, sem o extra noturno 100%): {total_100//60}h{total_100%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Extra Noturno 100% (Feriados, hora reduzida de 52min30s): {total_not_100//60}h{total_not_100%60:02d}", ln=True)
     pdf.cell(0, 6, f"Dias de Feriado Trabalhados: {qtd_feriados}", ln=True)
     pdf.cell(0, 6, f"Dias de Folga: {qtd_folgas}", ln=True)
 
@@ -509,7 +525,7 @@ while True:
                 "entrada": "-","saida_int": "-","volta_int": "-","saida_final": "-",
                 "trabalhados": 0 if falta else turno["jornada"],"extras": 0,
                 "faltas": turno["jornada"] if falta else 0,
-                "noturno": 0,"extra_noturno": 0,"horas_100": 0
+                "noturno": 0,"extra_noturno": 0,"horas_100": 0,"extra_not_100": 0
             }
             if salvar_dias(funcionario, mes, {dia: registro}):
                 print(f"✅ Dia {dia:02d} marcado como {entrada}.")
@@ -545,7 +561,7 @@ while True:
                 "status": "NORMAL",
                 "entrada": entrada,"saida_int": saida_int,"volta_int": volta_int,"saida_final": saida_final,
                 "trabalhados": trab,"extras": ext,"faltas": falt,"noturno": noturno,"extra_noturno": ext_not,
-                "horas_100": 0
+                "horas_100": 0,"extra_not_100": 0
             }
             if salvar_dias(funcionario, mes, {dia: registro}):
                 print(f"✅ Dia {dia:02d} salvo com sucesso.")
@@ -571,14 +587,16 @@ while True:
         entrada = input("Digite os dias de feriado (ex: 1,7,15): ").strip()
         if entrada:
             feriados = [int(d.strip()) for d in entrada.split(",") if d.strip().isdigit()]
-            novos = {
-                dia: {**dias[dia], "status": "FERIADO", "horas_100": dias[dia]["trabalhados"],
-                      # Em feriado toda hora noturna é extra noturno
-                      "extra_noturno": dias[dia]["noturno"] + dias[dia]["extra_noturno"],
-                      "noturno": 0, "extras": 0, "faltas": 0}
-                for dia in feriados
-                if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]
-            }
+            novos = {}
+            for dia in feriados:
+                if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]:
+                    reg = dias[dia]
+                    # Em feriado toda hora noturna é extra noturno 100%, descontado das horas 100%
+                    extra_not_100 = reg["noturno"] + reg["extra_noturno"] + reg["extra_not_100"]
+                    novos[dia] = {**reg, "status": "FERIADO",
+                                  "horas_100": max(reg["trabalhados"] - extra_not_100, 0),
+                                  "extra_not_100": extra_not_100,
+                                  "extras": 0, "faltas": 0, "noturno": 0, "extra_noturno": 0}
             if novos and salvar_dias(funcionario, mes, novos):
                 print(f"✅ Dias marcados como FERIADO: {', '.join(map(str, novos))}.")
             ignorados = [str(dia) for dia in feriados if dia not in novos]
