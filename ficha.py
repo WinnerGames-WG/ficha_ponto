@@ -245,7 +245,9 @@ def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada
         extras = saldo
     elif saldo < 0:
         faltas = abs(saldo)
+    # Extra de dia e extra noturno são separados; atrasos abatem primeiro o extra de dia
     extra_noturno = min(extra_noturno, extras)
+    extras -= extra_noturno
 
     return minutos_trabalhados, extras, faltas, noturno, extra_noturno
 
@@ -362,7 +364,7 @@ def mostrar_tabela():
             f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-"
         ])
     print(tabulate(tabela, headers=["Dia","Status","Entrada","Saída Int.","Volta Int.","Saída Final",
-                                    "Trabalhadas","Extras","Faltas","Noturno","Extra Not.","Horas 100%"], tablefmt="grid"))
+                                    "Trabalhadas","Extra Dia","Faltas","Noturno","Extra Not.","Horas 100%"], tablefmt="grid"))
 
 class PDF(FPDF):
     def header(self):
@@ -389,7 +391,7 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     pdf.ln(2)
 
     colunas = ["Dia","Status","Entrada","Saída Int.","Volta Int.","Saída Final",
-               "Trabalhadas","Extras","Faltas","Noturno","Extra Not.","Horas 100%"]
+               "Trabalhadas","Extra Dia","Faltas","Noturno","Extra Not.","Horas 100%"]
     larguras = [10, 18, 14, 16, 16, 16, 19, 15, 15, 15, 17, 19]
 
     def formatar_hora(h):
@@ -459,10 +461,10 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     pdf.cell(0, 8, "Resumo Final", ln=True)
     pdf.set_font("Arial", size=8)
     pdf.cell(0, 6, f"Total Trabalhadas: {total_trab//60}h{total_trab%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Total Extras: {total_ext//60}h{total_ext%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Extra Dia: {total_ext//60}h{total_ext%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Faltas: {total_falt//60}h{total_falt%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Total Noturno (hora reduzida de 52min30s): {total_not//60}h{total_not%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Total Extra Noturno (já incluído em Extras): {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Noturno (hora reduzida de 52min30s, inclui o extra noturno): {total_not//60}h{total_not%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Extra Noturno: {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
     pdf.cell(0, 6, f"Horas 100% (Feriados): {total_100//60}h{total_100%60:02d}", ln=True)
     pdf.cell(0, 6, f"Dias de Feriado Trabalhados: {qtd_feriados}", ln=True)
     pdf.cell(0, 6, f"Dias de Folga: {qtd_folgas}", ln=True)
