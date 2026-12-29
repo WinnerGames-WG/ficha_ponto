@@ -308,12 +308,13 @@ def pedir_dia(mes):
         print(f"⚠ Dia inválido! Digite um número de 1 a {ultimo}.")
 
 def pedir_funcionario():
+    """Devolve o nome escolhido, ou None se a pessoa só apertar Enter."""
     cadastrados = listar_funcionarios()
     if cadastrados:
         print("\nFuncionários já cadastrados:")
         for i, nome in enumerate(cadastrados, 1):
             print(f"  {i} - {nome}")
-    pergunta = "Número da lista ou nome de um novo funcionário: " if cadastrados else "Nome do funcionário: "
+    pergunta = "Número da lista ou nome de um novo funcionário (Enter = voltar): " if cadastrados else "Nome do funcionário (Enter = voltar): "
     while True:
         nome = " ".join(input(pergunta).split())
         if nome.isdecimal():
@@ -322,8 +323,7 @@ def pedir_funcionario():
             print("⚠ Esse número não está na lista.")
             continue
         if not nome:
-            print("⚠ O nome não pode ficar vazio.")
-            continue
+            return None
         try:
             nome.encode("latin-1")
         except UnicodeEncodeError:
@@ -348,7 +348,10 @@ def mes_por_extenso(mes):
     return f"{mes[5:]}/{mes[:4]}"
 
 def abrir_ficha():
+    """Escolhe funcionário e mês e carrega os dias. Devolve None se a pessoa voltar ao menu."""
     funcionario = pedir_funcionario()
+    if funcionario is None:
+        return None
     mes = pedir_mes()
     carregar_dias(funcionario, mes)
     print(f"✅ {funcionario}, {mes_por_extenso(mes)}: {len(dias)} dia(s) já lançado(s).")
@@ -505,17 +508,24 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     return True
 
 # Loop Principal
-funcionario, mes = abrir_ficha()
+ficha = None  # (funcionario, mes) aberto; só é pedido quando uma opção precisa
 while True:
-    print(f"\n=== MENU - {funcionario} - {mes_por_extenso(mes)} ===")
+    print(f"\n=== MENU - {ficha[0]} - {mes_por_extenso(ficha[1])} ===" if ficha else "\n=== MENU ===")
     print("1 - Inserir/editar um dia")
     print("2 - Mostrar tabela")
     print("3 - Gerar PDF e sair")
     print("4 - Definir feriados")
-    print("5 - Trocar funcionário ou mês")
+    print("5 - Escolher funcionário e mês")
     print("6 - Apagar um dia")
     print("7 - Sair")
     opcao = input("Escolha: ")
+
+    if opcao == "5" or (ficha is None and opcao in ("1", "2", "3", "4", "6")):
+        ficha = abrir_ficha() or ficha
+        if opcao == "5" or ficha is None:
+            continue
+    if ficha:
+        funcionario, mes = ficha
 
     if opcao == "1":
         dia = pedir_dia(mes)
@@ -611,9 +621,6 @@ while True:
                 print(f"⚠ Não marcados (sem horário lançado): {', '.join(ignorados)}.")
         else:
             print("⚠ Nenhum dia informado.")
-
-    elif opcao == "5":
-        funcionario, mes = abrir_ficha()
 
     elif opcao == "6":
         dia = pedir_dia(mes)

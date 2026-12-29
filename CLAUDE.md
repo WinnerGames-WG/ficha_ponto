@@ -16,7 +16,7 @@ python ficha.py                                # executar
 python -m PyInstaller ficha.spec               # regenerar dist/ficha.exe (necessário após cada mudança em ficha.py)
 ```
 
-O menu é um laço `while True` no nível do módulo, sem a proteção `if __name__ == "__main__"`, então `import ficha` inicia o programa. Teste em uma cópia fora do projeto, porque o banco é criado ao lado do `ficha.py`. Para testar isoladamente funções como `calcular_dia`, primeiro mova o laço para dentro dessa proteção. Para exercitar o programa como está, envie as respostas por stdin com `PYTHONIOENCODING=utf-8` definido (os emojis das mensagens causam `UnicodeEncodeError` em cp1252); comece com o nome do funcionário e o mês e termine com a opção 7, senão ele acaba em `EOFError`.
+O menu é um laço `while True` no nível do módulo, sem a proteção `if __name__ == "__main__"`, então `import ficha` inicia o programa. Teste em uma cópia fora do projeto, porque o banco é criado ao lado do `ficha.py`. Para testar isoladamente funções como `calcular_dia`, primeiro mova o laço para dentro dessa proteção. Para exercitar o programa como está, envie as respostas por stdin com `PYTHONIOENCODING=utf-8` definido (os emojis das mensagens causam `UnicodeEncodeError` em cp1252); comece com a opção 5, o nome do funcionário e o mês, e termine com a opção 7, senão ele acaba em `EOFError`.
 
 ## Arquitetura
 
