@@ -1,0 +1,14 @@
+# Dados de funcionários
+*.db
+*.db-journal
+*.pdf
+
+# Gerados pelo PyInstaller e pelo Python
+build/
+dist/
+__pycache__/
+
+# Cópia local da versão anterior ao git
+backup_*/
+
+.claude/settings.local.json
