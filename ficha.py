@@ -9,6 +9,22 @@ import re
 import sqlite3
 import sys
 
+from atualizador import atualizar
+
+# Ao mudar, publique a tag de mesmo número (ex: v1.0.1): é ela que dispara a atualização
+VERSAO = "1.0.0"
+
+# Saída redirecionada pode não aceitar os símbolos das mensagens
+sys.stdout.reconfigure(errors="replace")
+
+if "--versao" in sys.argv:
+    print(VERSAO)
+    sys.exit()
+
+print(f"Ficha de Ponto {VERSAO}")
+if atualizar(VERSAO):
+    sys.exit()
+
 # Configurações
 TOLERANCIA_MINUTOS = 5
 HORA_INICIO_NOTURNO = 22
@@ -504,7 +520,7 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
         print(f"⚠ Não foi possível salvar {nome_arquivo}: {erro.strerror}")
         print("  Se o PDF estiver aberto, feche-o. Os dias continuam salvos, tente de novo.")
         return False
-    print(f"\n✅ PDF gerado: {nome_arquivo}")
+    print(f"\n✅ PDF gerado: {os.path.abspath(nome_arquivo)}")
     return True
 
 # Loop Principal

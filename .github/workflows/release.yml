@@ -1,0 +1,39 @@
+# Publica uma versão: mude VERSAO em ficha.py e envie a tag correspondente (ex: v1.0.1)
+name: Publicar versão
+on:
+  push:
+    tags: ["v*.*.*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt
+      - run: python -m PyInstaller --noconfirm ficha.spec
+      - name: Conferir se a tag bate com VERSAO
+        run: |
+          versao="$(./dist/ficha.exe --versao | tr -d '\r')"
+          echo "programa: $versao, tag: $GITHUB_REF_NAME"
+          test "v$versao" = "$GITHUB_REF_NAME"
+          echo "VERSAO=$versao" >> "$GITHUB_ENV"
+      - name: Gerar o instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc "/DVersao=$env:VERSAO" instalador.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Publicar a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/FichaPonto-Setup.exe --title "Ficha de Ponto $VERSAO" --generate-notes

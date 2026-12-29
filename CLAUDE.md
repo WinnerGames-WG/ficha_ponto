@@ -6,17 +6,24 @@ Responda ao usuário em português.
 
 ## Visão geral
 
-Programa interativo de console (interface em português) que registra a ficha de ponto mensal dos funcionários em SQLite e a exporta para PDF. Todo o código está em `ficha.py`; a distribuição é um executável único para Windows, `dist/ficha.exe`. `build/` e `dist/` são gerados pelo PyInstaller. Não há testes, configuração de linter nem arquivo de requirements. O banco, os PDFs e `dist/` ficam fora do git: os dois primeiros têm dados de funcionários.
+Programa interativo de console (interface em português) que registra a ficha de ponto mensal dos funcionários em SQLite e a exporta para PDF. Todo o código está em `ficha.py`; a distribuição é um executável único para Windows, `dist/ficha.exe`. `build/` e `dist/` são gerados pelo PyInstaller. Não há testes nem configuração de linter. **O repositório é público**: não inclua dados de funcionários. O banco, os PDFs e `dist/` ficam fora do git: os dois primeiros têm dados de funcionários.
 
 ## Comandos
 
 ```powershell
-pip install fpdf==1.7.2 tabulate pyinstaller   # versões em uso: tabulate 0.9.0, pyinstaller 6.14.2, Python 3.11
+pip install -r requirements.txt                # Python 3.11
 python ficha.py                                # executar
 python -m PyInstaller ficha.spec               # regenerar dist/ficha.exe (necessário após cada mudança em ficha.py)
 ```
 
 O menu é um laço `while True` no nível do módulo, sem a proteção `if __name__ == "__main__"`, então `import ficha` inicia o programa. Teste em uma cópia fora do projeto, porque o banco é criado ao lado do `ficha.py`. Para testar isoladamente funções como `calcular_dia`, primeiro mova o laço para dentro dessa proteção. Para exercitar o programa como está, envie as respostas por stdin com `PYTHONIOENCODING=utf-8` definido (os emojis das mensagens causam `UnicodeEncodeError` em cp1252); comece com a opção 5, o nome do funcionário e o mês, e termine com a opção 7, senão ele acaba em `EOFError`.
+
+## Instalador e atualização
+
+- Publicar: mude `VERSAO` em `ficha.py`, envie o commit e a tag `vX.Y.Z` de mesmo número. `.github/workflows/release.yml` gera `FichaPonto-Setup.exe` (Inno Setup, `instalador.iss`) e a release. Toda release chega sozinha aos usuários, então teste antes.
+- `atualizador.py` roda ao abrir, só na versão instalada (existe `unins000.exe` ao lado do `.exe`): consulta a última release, confere o SHA-256, inicia o instalador silencioso e fecha; o instalador espera o `.exe` ser liberado e o reabre. `atualizacao.txt` limita a uma tentativa por dia por versão.
+- O instalador nunca inclui `config.json` nem o banco. Por isso, mudar `TURNOS_PADRAO` **não** altera os turnos de quem já instalou.
+- Não mude `AppId`, o nome do instalador nem `URL_RELEASE`: as versões já instaladas dependem deles.
 
 ## Arquitetura
 
