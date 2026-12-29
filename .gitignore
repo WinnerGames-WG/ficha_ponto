@@ -2,6 +2,7 @@
 *.db
 *.db-journal
 *.pdf
+!regras/*.pdf
 
 # Gerados pelo PyInstaller e pelo Python
 build/

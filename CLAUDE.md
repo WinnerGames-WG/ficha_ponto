@@ -29,6 +29,8 @@ O menu é um laço `while True` no nível do módulo, sem a proteção `if __nam
 
 ## Regras de negócio
 
+O texto enviado à contabilidade está em `regras/regras_apuracao_ponto.md` (e `.pdf`, gerado a partir dele). Ao mudar uma regra ou um turno, atualize os dois.
+
 - `jornada` só é usada em folga, atestado e falta, que por isso também pedem o turno; `intervalo` é a referência do desvio de intervalo. Com `intervalo` `00:00` o programa não pergunta o intervalo, grava `"-"` e calcula com `si = vi = e`.
 - `calcular_dia` não compara o total trabalhado com a jornada. Ela soma os desvios de entrada, intervalo e saída em um único `saldo`, que vira `extras` ou `faltas`. Cada desvio de até `TOLERANCIA_MINUTOS` (5) é ignorado; acima disso, conta o desvio inteiro, não só o excedente.
 - Regras confirmadas pela contabilidade (12/2026): hora noturna reduzida de 52min30s, o sistema de folha não faz essa conversão, extras e atrasos do mesmo dia se compensam, intervalo não feito é hora extra, folga e atestado somam a jornada em `trabalhados`. Por decisão do usuário, não há limite diário de 10 minutos de tolerância.
