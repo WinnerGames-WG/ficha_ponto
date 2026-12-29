@@ -188,6 +188,10 @@ def calcular_noturno(entrada, saida):
         atual += timedelta(minutes=1)
     return minutos
 
+def reduzir_noturno(minutos):
+    """Converte minutos de relógio em hora noturna reduzida: 52min30s valem 1 hora (x 8/7)."""
+    return (minutos * 8 + 3) // 7  # + 3 arredonda para o minuto mais próximo
+
 def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada_ref, saida_ref, intervalo):
     # 1. Total trabalhado
     periodo1 = int((saida_intervalo - entrada).total_seconds() // 60)
@@ -219,17 +223,11 @@ def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada
     elif diff_saida < -TOLERANCIA_MINUTOS:
         saldo -= abs(diff_saida)
 
-    # 5. Definir extras/faltas
-    extras = faltas = 0
-    if saldo > 0:
-        extras = saldo
-    elif saldo < 0:
-        faltas = abs(saldo)
+    # 5. Noturno: trabalho entre 22:00 e 05:00, sem o intervalo, em hora reduzida
+    noturno = reduzir_noturno(
+        calcular_noturno(entrada, saida_intervalo) + calcular_noturno(volta_intervalo, saida_final))
 
-    # 6. Noturno: minutos trabalhados entre 22:00 e 05:00, sem o intervalo
-    noturno = calcular_noturno(entrada, saida_intervalo) + calcular_noturno(volta_intervalo, saida_final)
-
-    # 7. Extra noturno: parte das extras feita em horário noturno, fora do turno
+    # 6. Extra noturno: trabalho noturno fora do turno, em hora reduzida
     extra_noturno = 0
     if diff_entrada < -TOLERANCIA_MINUTOS:
         extra_noturno += calcular_noturno(entrada, min(entrada_ref, saida_intervalo))
@@ -237,6 +235,16 @@ def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada
     if diff_saida > TOLERANCIA_MINUTOS:
         extra_noturno += calcular_noturno(max(saida_ref, entrada), saida_intervalo)
         extra_noturno += calcular_noturno(max(saida_ref, volta_intervalo), saida_final)
+    # O saldo já tem esses minutos pelo relógio; soma só o acréscimo da redução
+    saldo += reduzir_noturno(extra_noturno) - extra_noturno
+    extra_noturno = reduzir_noturno(extra_noturno)
+
+    # 7. Definir extras/faltas
+    extras = faltas = 0
+    if saldo > 0:
+        extras = saldo
+    elif saldo < 0:
+        faltas = abs(saldo)
     extra_noturno = min(extra_noturno, extras)
 
     return minutos_trabalhados, extras, faltas, noturno, extra_noturno
@@ -453,7 +461,7 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     pdf.cell(0, 6, f"Total Trabalhadas: {total_trab//60}h{total_trab%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Extras: {total_ext//60}h{total_ext%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Faltas: {total_falt//60}h{total_falt%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Total Noturno: {total_not//60}h{total_not%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Noturno (hora reduzida de 52min30s): {total_not//60}h{total_not%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Extra Noturno (já incluído em Extras): {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
     pdf.cell(0, 6, f"Horas 100% (Feriados): {total_100//60}h{total_100%60:02d}", ln=True)
     pdf.cell(0, 6, f"Dias de Feriado Trabalhados: {qtd_feriados}", ln=True)
