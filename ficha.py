@@ -573,8 +573,9 @@ while True:
             feriados = [int(d.strip()) for d in entrada.split(",") if d.strip().isdigit()]
             novos = {
                 dia: {**dias[dia], "status": "FERIADO", "horas_100": dias[dia]["trabalhados"],
-                      "noturno": dias[dia]["noturno"] + dias[dia]["extra_noturno"],
-                      "extras": 0, "extra_noturno": 0, "faltas": 0}
+                      # Em feriado toda hora noturna é extra noturno
+                      "extra_noturno": dias[dia]["noturno"] + dias[dia]["extra_noturno"],
+                      "noturno": 0, "extras": 0, "faltas": 0}
                 for dia in feriados
                 if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]
             }
