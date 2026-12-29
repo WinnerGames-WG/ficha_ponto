@@ -33,10 +33,10 @@ O menu é um laço `while True` no nível do módulo, sem a proteção `if __nam
 - `calcular_dia` não compara o total trabalhado com a jornada. Ela soma os desvios de entrada, intervalo e saída em um único `saldo`, que vira `extras` ou `faltas`. Cada desvio de até `TOLERANCIA_MINUTOS` (5) é ignorado; acima disso, conta o desvio inteiro, não só o excedente.
 - Regras confirmadas pela contabilidade (12/2026): hora noturna reduzida de 52min30s, extras e atrasos do mesmo dia se compensam, intervalo não feito é hora extra, folga e atestado somam a jornada em `trabalhados`. Por decisão do usuário, não há limite diário de 10 minutos de tolerância.
 - `reduzir_noturno` (x 8/7, arredondado por dia) é aplicada a `noturno` e a `extra_noturno`. `trabalhados` e `horas_100` ficam em horas de relógio. Horas noturnas dentro do turno não geram extra pela redução (nenhum turno atual tem).
-- `noturno` são os minutos trabalhados entre 22:00 e 05:00, sem o intervalo, dentro ou fora do turno. `extra_noturno` é o extra feito nesse horário e `extras` (coluna "Extra Dia") é só o restante: os dois são separados e podem ser somados. `extra_noturno` continua incluído em `noturno`. Atrasos do dia abatem primeiro `extras`, depois `extra_noturno`.
+- As horas entre 22:00 e 05:00, sem o intervalo, se dividem em `extra_noturno` (extra feito nesse horário) e `noturno` (as demais, inclusive as que só compensaram atraso). `extras` (coluna "Extra Dia") é o extra fora desse horário. As três colunas não se sobrepõem. Atrasos do dia abatem primeiro `extras`, depois `extra_noturno`.
 - Um horário menor que o anterior é tratado como do dia seguinte (`apos`), o que permite saída depois da meia-noite e turnos que viram o dia.
 - `FOLGA` e `ATESTADO` creditam a jornada do turno como trabalhada; `FALTA` a registra em `faltas`.
-- `FERIADO` é aplicado depois (opção 4 do menu) a dias já cadastrados: todos os minutos trabalhados vão para `horas_100`, e `extras`, `extra_noturno` e `faltas` são zerados. `noturno` é mantido.
+- `FERIADO` é aplicado depois (opção 4 do menu) a dias já cadastrados: todos os minutos trabalhados vão para `horas_100`, e `extras`, `extra_noturno` e `faltas` são zerados. `extra_noturno` volta para `noturno`, que fica com todas as horas noturnas do dia.
 
 ## Comportamentos atuais que podem surpreender
 

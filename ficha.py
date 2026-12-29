@@ -248,6 +248,7 @@ def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada
     # Extra de dia e extra noturno são separados; atrasos abatem primeiro o extra de dia
     extra_noturno = min(extra_noturno, extras)
     extras -= extra_noturno
+    noturno -= extra_noturno  # noturno fica só com as horas que não são extra
 
     return minutos_trabalhados, extras, faltas, noturno, extra_noturno
 
@@ -463,8 +464,8 @@ def gerar_pdf(funcionario, mes, nome_arquivo=None):
     pdf.cell(0, 6, f"Total Trabalhadas: {total_trab//60}h{total_trab%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Extra Dia: {total_ext//60}h{total_ext%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Faltas: {total_falt//60}h{total_falt%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Total Noturno (hora reduzida de 52min30s, inclui o extra noturno): {total_not//60}h{total_not%60:02d}", ln=True)
-    pdf.cell(0, 6, f"Total Extra Noturno: {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Noturno (hora reduzida de 52min30s, sem o extra noturno): {total_not//60}h{total_not%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Extra Noturno (hora reduzida de 52min30s): {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
     pdf.cell(0, 6, f"Horas 100% (Feriados): {total_100//60}h{total_100%60:02d}", ln=True)
     pdf.cell(0, 6, f"Dias de Feriado Trabalhados: {qtd_feriados}", ln=True)
     pdf.cell(0, 6, f"Dias de Folga: {qtd_folgas}", ln=True)
@@ -572,6 +573,7 @@ while True:
             feriados = [int(d.strip()) for d in entrada.split(",") if d.strip().isdigit()]
             novos = {
                 dia: {**dias[dia], "status": "FERIADO", "horas_100": dias[dia]["trabalhados"],
+                      "noturno": dias[dia]["noturno"] + dias[dia]["extra_noturno"],
                       "extras": 0, "extra_noturno": 0, "faltas": 0}
                 for dia in feriados
                 if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]
