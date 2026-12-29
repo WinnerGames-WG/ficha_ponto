@@ -112,17 +112,19 @@ def abrir_banco():
                 extra_not_100 INTEGER NOT NULL DEFAULT 0,
                 PRIMARY KEY (funcionario, mes, dia)
             )""")
-        # Bancos criados antes da coluna extra_not_100: cria e converte os feriados já gravados
-        colunas = [linha[1] for linha in conexao.execute("PRAGMA table_info(registros)")]
-        if "extra_not_100" not in colunas:
+        # Versão 1: feriado com extra_not_100 em coluna própria e horas_100 sem o tempo noturno de relógio
+        if conexao.execute("PRAGMA user_version").fetchone()[0] < 1:
+            colunas = [linha[1] for linha in conexao.execute("PRAGMA table_info(registros)")]
             conexao.execute("BEGIN")
-            conexao.execute("ALTER TABLE registros ADD COLUMN extra_not_100 INTEGER NOT NULL DEFAULT 0")
+            if "extra_not_100" not in colunas:
+                conexao.execute("ALTER TABLE registros ADD COLUMN extra_not_100 INTEGER NOT NULL DEFAULT 0")
             conexao.execute("""
                 UPDATE registros SET
-                    extra_not_100 = noturno + extra_noturno,
-                    horas_100 = MAX(trabalhados - noturno - extra_noturno, 0),
+                    extra_not_100 = noturno + extra_noturno + extra_not_100,
+                    horas_100 = trabalhados - ((noturno + extra_noturno + extra_not_100) * 7 + 4) / 8,
                     noturno = 0, extra_noturno = 0
                 WHERE status = 'FERIADO'""")
+            conexao.execute("PRAGMA user_version = 1")
     return conexao
 
 try:
@@ -203,6 +205,10 @@ def calcular_noturno(entrada, saida):
 def reduzir_noturno(minutos):
     """Converte minutos de relógio em hora noturna reduzida: 52min30s valem 1 hora (x 8/7)."""
     return (minutos * 8 + 3) // 7  # + 3 arredonda para o minuto mais próximo
+
+def noturno_no_relogio(minutos):
+    """Desfaz reduzir_noturno: devolve os minutos de relógio que geraram a hora reduzida."""
+    return (minutos * 7 + 4) // 8
 
 def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada_ref, saida_ref, intervalo):
     # 1. Total trabalhado
@@ -591,10 +597,11 @@ while True:
             for dia in feriados:
                 if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]:
                     reg = dias[dia]
-                    # Em feriado toda hora noturna é extra noturno 100%, descontado das horas 100%
+                    # Em feriado toda hora noturna é extra noturno 100% (reduzido); as horas 100% são
+                    # o restante, descontando o tempo noturno de relógio
                     extra_not_100 = reg["noturno"] + reg["extra_noturno"] + reg["extra_not_100"]
                     novos[dia] = {**reg, "status": "FERIADO",
-                                  "horas_100": max(reg["trabalhados"] - extra_not_100, 0),
+                                  "horas_100": reg["trabalhados"] - noturno_no_relogio(extra_not_100),
                                   "extra_not_100": extra_not_100,
                                   "extras": 0, "faltas": 0, "noturno": 0, "extra_noturno": 0}
             if novos and salvar_dias(funcionario, mes, novos):

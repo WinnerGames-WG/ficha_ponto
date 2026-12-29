@@ -21,7 +21,7 @@ O menu é um laço `while True` no nível do módulo, sem a proteção `if __nam
 ## Arquitetura
 
 - `dias` é um dicionário global, número do dia → registro, só do funcionário e mês abertos. O estado persistente fica em `ficha_ponto.db` (SQLite, tabela `registros`, chave `funcionario` + `mes` `AAAA-MM` + `dia`), na mesma pasta do `config.json`. Altere `dias` só por `salvar_dias`/`apagar_dia`, que gravam no banco antes da memória. O banco guarda os valores já calculados: mudar o `config.json` ou o cálculo não altera dias antigos. O PDF é gravado no diretório atual.
-- Um campo novo no registro exige alterar `CAMPOS`, o `CREATE TABLE` e a migração em `abrir_banco`, que hoje só trata `extra_not_100`.
+- Um campo novo no registro exige alterar `CAMPOS`, o `CREATE TABLE` e a migração em `abrir_banco`, controlada por `PRAGMA user_version` (hoje 1).
 - Todo registro tem as mesmas chaves: `status`, `entrada`, `saida_int`, `volta_int`, `saida_final`, `trabalhados`, `extras`, `faltas`, `noturno`, `extra_noturno`, `horas_100`, `extra_not_100`. Todas as quantidades são minutos inteiros, formatados como `XhMM` só na saída. Os quatro horários são `datetime.time` nos dias trabalhados e `"-"` nos demais.
 - Os turnos vêm de `config.json`, cada um com `entrada`, `saida`, `intervalo` e `jornada` (tudo em `HH:MM`), lido uma vez na inicialização da pasta do `ficha.py` ou, no executável, da pasta do `.exe` (ou seja, `dist/config.json` é separado do da raiz). Se não existir, é criado com `TURNOS_PADRAO`. Todos os campos são obrigatórios e `jornada` precisa ser igual a saída - entrada - intervalo; caso contrário, o programa mostra o erro e encerra.
 - `mostrar_tabela` (console) e `gerar_pdf` (PDF) definem cada uma sua própria lista de colunas e montagem de linhas, então uma mudança de coluna precisa ser feita nas duas. No PDF, `larguras` também precisa corresponder a `colunas`.
@@ -36,7 +36,7 @@ O menu é um laço `while True` no nível do módulo, sem a proteção `if __nam
 - As horas entre 22:00 e 05:00, sem o intervalo, se dividem em `extra_noturno` (extra feito nesse horário) e `noturno` (as demais, inclusive as que só compensaram atraso). `extras` (coluna "Extra Dia") é o extra fora desse horário. As colunas não se sobrepõem. Atrasos do dia abatem primeiro `extras`, depois `extra_noturno`.
 - Um horário menor que o anterior é tratado como do dia seguinte (`apos`), o que permite saída depois da meia-noite e turnos que viram o dia.
 - `FOLGA` e `ATESTADO` creditam a jornada do turno como trabalhada; `FALTA` a registra em `faltas`.
-- `FERIADO` é aplicado depois (opção 4 do menu) a dias já cadastrados: `extra_not_100` recebe todas as horas noturnas do dia (reduzidas), `horas_100` é `trabalhados` - `extra_not_100`, e `extras`, `faltas`, `noturno` e `extra_noturno` são zerados. O desconto usa a hora reduzida por decisão do usuário (12/2026).
+- `FERIADO` é aplicado depois (opção 4 do menu) a dias já cadastrados: `extra_not_100` recebe todas as horas noturnas do dia, já reduzidas; `horas_100` é `trabalhados` menos essas horas em tempo de relógio (`noturno_no_relogio`); `extras`, `faltas`, `noturno` e `extra_noturno` são zerados. Ex.: 11h45 com 1h45 noturna = 10h00 + 2h00.
 
 ## Comportamentos atuais que podem surpreender
 
