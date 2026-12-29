@@ -18,7 +18,7 @@ HORA_FIM_NOTURNO = 5
 TURNOS_PADRAO = {
     "1": {"entrada": "10:00", "saida": "19:24", "intervalo": "01:00", "jornada": "08:24"},
     "2": {"entrada": "12:36", "saida": "22:00", "intervalo": "01:00", "jornada": "08:24"},
-    "3": {"entrada": "06:00", "saida": "11:03", "intervalo": "00:00", "jornada": "05:03"},
+    "3": {"entrada": "06:00", "saida": "10:48", "intervalo": "00:00", "jornada": "04:48"},
     "4": {"entrada": "11:00", "saida": "20:24", "intervalo": "01:00", "jornada": "08:24"}
 }
 
