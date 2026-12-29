@@ -1,33 +1,183 @@
 from datetime import datetime, timedelta, date, time
 from fpdf import FPDF
 from tabulate import tabulate
+import calendar
+import json
+import msvcrt
+import os
 import re
+import sqlite3
+import sys
 
 # Configurações
 TOLERANCIA_MINUTOS = 5
 HORA_INICIO_NOTURNO = 22
 HORA_FIM_NOTURNO = 5
-INTERVALO = 60
 
-# Tabelas de referência
-REFERENCIAS = {
-    "1": {"entrada_ref": (10, 0), "saida_ref": (18, 20)},
-    "2": {"entrada_ref": (11, 0), "saida_ref": (19, 20)},
-    "3": {"entrada_ref": (13, 40), "saida_ref": (22, 0)}
+# Turnos usados para criar o config.json quando ele não existe
+TURNOS_PADRAO = {
+    "1": {"entrada": "10:00", "saida": "19:24", "intervalo": "01:00", "jornada": "08:24"},
+    "2": {"entrada": "12:36", "saida": "22:00", "intervalo": "01:00", "jornada": "08:24"},
+    "3": {"entrada": "06:00", "saida": "11:03", "intervalo": "00:00", "jornada": "05:03"},
+    "4": {"entrada": "11:00", "saida": "20:24", "intervalo": "01:00", "jornada": "08:24"}
 }
 
+def caminho_na_pasta(nome):
+    # No .exe do PyInstaller, __file__ aponta para uma pasta temporária
+    base = sys.executable if getattr(sys, "frozen", False) else os.path.abspath(__file__)
+    return os.path.join(os.path.dirname(base), nome)
+
+def caminho_config():
+    return caminho_na_pasta("config.json")
+
+def ler_horario(codigo, turno, chave):
+    """Lê um campo HH:MM obrigatório de um turno do config."""
+    if not isinstance(turno, dict) or chave not in turno:
+        raise ValueError(f'falta informar "{chave}" no turno "{codigo}" (formato HH:MM)')
+    try:
+        return datetime.strptime(turno[chave], "%H:%M").time()
+    except (TypeError, ValueError):
+        raise ValueError(f'"{chave}" do turno "{codigo}" precisa estar no formato HH:MM (ex: 08:30)')
+
+def em_minutos(horario):
+    return horario.hour * 60 + horario.minute
+
+def carregar_config():
+    caminho = caminho_config()
+    if not os.path.exists(caminho):
+        with open(caminho, "w", encoding="utf-8") as arq:
+            json.dump({"turnos": TURNOS_PADRAO}, arq, ensure_ascii=False, indent=4)
+
+    # utf-8-sig aceita arquivos salvos com BOM pelo Bloco de Notas
+    with open(caminho, encoding="utf-8-sig") as arq:
+        config = json.load(arq)
+
+    turnos = config.get("turnos") if isinstance(config, dict) else None
+    if not isinstance(turnos, dict) or not turnos:
+        raise ValueError('é preciso ter ao menos um turno em "turnos"')
+
+    referencias = {}
+    for codigo, turno in turnos.items():
+        entrada = ler_horario(codigo, turno, "entrada")
+        saida = ler_horario(codigo, turno, "saida")
+        intervalo = em_minutos(ler_horario(codigo, turno, "intervalo"))
+        jornada = em_minutos(ler_horario(codigo, turno, "jornada"))
+
+        # O % trata os turnos que viram a meia-noite
+        calculada = (em_minutos(saida) - em_minutos(entrada)) % (24 * 60) - intervalo
+        if jornada != calculada:
+            raise ValueError(
+                f'no turno "{codigo}" a jornada informada é {jornada//60}h{jornada%60:02d}, mas '
+                f'saída - entrada - intervalo dá {max(calculada, 0)//60}h{max(calculada, 0)%60:02d}')
+
+        referencias[codigo.strip()] = {
+            "entrada_ref": entrada, "saida_ref": saida,
+            "intervalo": intervalo, "jornada": jornada
+        }
+    return referencias
+
+try:
+    REFERENCIAS = carregar_config()
+except (OSError, ValueError) as erro:
+    print(f"⚠ Erro no arquivo {caminho_config()}: {erro}")
+    input("Corrija o arquivo e abra o programa de novo. Pressione Enter para sair.")
+    sys.exit(1)
+
+# Dias do funcionário e mês abertos; toda alteração passa por salvar_dias/apagar_dia
 dias = {}
+
+# Banco de dados: um registro por funcionário, mês (AAAA-MM) e dia
+CAMPOS_HORA = ["entrada", "saida_int", "volta_int", "saida_final"]
+CAMPOS = ["status"] + CAMPOS_HORA + ["trabalhados", "extras", "faltas", "noturno", "extra_noturno", "horas_100"]
+
+def abrir_banco():
+    conexao = sqlite3.connect(caminho_na_pasta("ficha_ponto.db"))
+    with conexao:
+        conexao.execute("""
+            CREATE TABLE IF NOT EXISTS registros (
+                funcionario TEXT NOT NULL,
+                mes TEXT NOT NULL,
+                dia INTEGER NOT NULL,
+                status TEXT NOT NULL,
+                entrada TEXT NOT NULL,
+                saida_int TEXT NOT NULL,
+                volta_int TEXT NOT NULL,
+                saida_final TEXT NOT NULL,
+                trabalhados INTEGER NOT NULL,
+                extras INTEGER NOT NULL,
+                faltas INTEGER NOT NULL,
+                noturno INTEGER NOT NULL,
+                extra_noturno INTEGER NOT NULL,
+                horas_100 INTEGER NOT NULL,
+                PRIMARY KEY (funcionario, mes, dia)
+            )""")
+    return conexao
+
+try:
+    banco = abrir_banco()
+except sqlite3.Error as erro:
+    print(f"⚠ Erro ao abrir o banco {caminho_na_pasta('ficha_ponto.db')}: {erro}")
+    input("Pressione Enter para sair.")
+    sys.exit(1)
+
+def listar_funcionarios():
+    return [nome for (nome,) in banco.execute("SELECT DISTINCT funcionario FROM registros ORDER BY funcionario")]
+
+def carregar_dias(funcionario, mes):
+    dias.clear()
+    consulta = f"SELECT dia, {', '.join(CAMPOS)} FROM registros WHERE funcionario = ? AND mes = ?"
+    for dia, *valores in banco.execute(consulta, (funcionario, mes)):
+        reg = dict(zip(CAMPOS, valores))
+        for campo in CAMPOS_HORA:
+            if reg[campo] != "-":
+                reg[campo] = datetime.strptime(reg[campo], "%H:%M").time()
+        dias[dia] = reg
+
+def salvar_dias(funcionario, mes, novos):
+    """Grava os dias no banco e só depois na memória. Devolve False se não conseguir."""
+    linhas = []
+    for dia, reg in novos.items():
+        valores = [reg[c].strftime("%H:%M") if isinstance(reg[c], time) else reg[c] for c in CAMPOS]
+        linhas.append([funcionario, mes, dia] + valores)
+    marcas = ", ".join("?" * (len(CAMPOS) + 3))
+    try:
+        with banco:
+            banco.executemany(
+                f"INSERT OR REPLACE INTO registros (funcionario, mes, dia, {', '.join(CAMPOS)}) VALUES ({marcas})", linhas)
+    except sqlite3.Error as erro:
+        print(f"⚠ Não foi possível gravar no banco: {erro}. Nada foi alterado, tente de novo.")
+        return False
+    dias.update(novos)
+    return True
+
+def apagar_dia(funcionario, mes, dia):
+    try:
+        with banco:
+            banco.execute("DELETE FROM registros WHERE funcionario = ? AND mes = ? AND dia = ?", (funcionario, mes, dia))
+    except sqlite3.Error as erro:
+        print(f"⚠ Não foi possível apagar no banco: {erro}. Nada foi alterado, tente de novo.")
+        return False
+    del dias[dia]
+    return True
 
 def converter(hora_time):
     hoje = date.today()
     return datetime.combine(hoje, hora_time)
 
+def apos(momento, anterior):
+    """Passa para o dia seguinte um horário menor que o anterior (virada da meia-noite)."""
+    return momento + timedelta(days=1) if momento < anterior else momento
+
 def pedir_referencia():
+    print("  Turnos:")
+    for codigo, turno in REFERENCIAS.items():
+        print(f"    {codigo} = {turno['entrada_ref']:%H:%M} às {turno['saida_ref']:%H:%M}"
+              + ("" if turno['intervalo'] else " (sem intervalo)"))
     while True:
-        ref = input("Horário de referência (1=10:00, 2=11:00, 3=13:40): ").strip()
+        ref = input("Horário de referência: ").strip()
         if ref in REFERENCIAS:
             return ref
-        print("⚠ Opção inválida. Digite 1, 2 ou 3.")
+        print(f"⚠ Opção inválida. Digite uma destas: {', '.join(REFERENCIAS)}.")
 
 def calcular_noturno(entrada, saida):
     minutos = 0
@@ -38,13 +188,11 @@ def calcular_noturno(entrada, saida):
         atual += timedelta(minutes=1)
     return minutos
 
-def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada_ref, saida_ref):
+def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada_ref, saida_ref, intervalo):
     # 1. Total trabalhado
     periodo1 = int((saida_intervalo - entrada).total_seconds() // 60)
     periodo2 = int((saida_final - volta_intervalo).total_seconds() // 60)
     minutos_trabalhados = periodo1 + periodo2
-
-    noturno = 0
 
     # 2. Diferença na entrada
     diff_entrada = int((entrada - entrada_ref).total_seconds() // 60)
@@ -58,23 +206,19 @@ def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada
     # 3. Diferença no intervalo
     diff_intervalo = int((volta_intervalo - saida_intervalo).total_seconds() // 60)
     
-    if diff_intervalo > INTERVALO + TOLERANCIA_MINUTOS:
-        saldo -= (diff_intervalo - INTERVALO)
-    elif diff_intervalo < INTERVALO - TOLERANCIA_MINUTOS:
-        saldo += (INTERVALO - diff_intervalo)
+    if diff_intervalo > intervalo + TOLERANCIA_MINUTOS:
+        saldo -= (diff_intervalo - intervalo)
+    elif diff_intervalo < intervalo - TOLERANCIA_MINUTOS:
+        saldo += (intervalo - diff_intervalo)
 
     # 4. Diferença na saída
     diff_saida = int((saida_final - saida_ref).total_seconds() // 60)
 
-    if saida_final.hour < 22 or (saida_final.hour == 22 and saida_final.minute == 0):
-        if diff_saida > TOLERANCIA_MINUTOS:
-            saldo += diff_saida
-        elif diff_saida < -TOLERANCIA_MINUTOS:
-            saldo -= abs(diff_saida)
-    else:
-        diff_ate_22 = int((saida_final - saida_ref).total_seconds() // 60)
-        noturno += diff_ate_22
-    
+    if diff_saida > TOLERANCIA_MINUTOS:
+        saldo += diff_saida
+    elif diff_saida < -TOLERANCIA_MINUTOS:
+        saldo -= abs(diff_saida)
+
     # 5. Definir extras/faltas
     extras = faltas = 0
     if saldo > 0:
@@ -82,18 +226,111 @@ def calcular_dia(entrada, saida_intervalo, volta_intervalo, saida_final, entrada
     elif saldo < 0:
         faltas = abs(saldo)
 
-    return minutos_trabalhados, extras, faltas, noturno
+    # 6. Noturno: minutos trabalhados entre 22:00 e 05:00, sem o intervalo
+    noturno = calcular_noturno(entrada, saida_intervalo) + calcular_noturno(volta_intervalo, saida_final)
 
-def input_horario(mensagem):
+    # 7. Extra noturno: parte das extras feita em horário noturno, fora do turno
+    extra_noturno = 0
+    if diff_entrada < -TOLERANCIA_MINUTOS:
+        extra_noturno += calcular_noturno(entrada, min(entrada_ref, saida_intervalo))
+        extra_noturno += calcular_noturno(volta_intervalo, min(entrada_ref, saida_final))
+    if diff_saida > TOLERANCIA_MINUTOS:
+        extra_noturno += calcular_noturno(max(saida_ref, entrada), saida_intervalo)
+        extra_noturno += calcular_noturno(max(saida_ref, volta_intervalo), saida_final)
+    extra_noturno = min(extra_noturno, extras)
+
+    return minutos_trabalhados, extras, faltas, noturno, extra_noturno
+
+def ler_com_mascara(mensagem, max_digitos=4, separador=":"):
+    """Lê tecla a tecla só números; a partir do 3º dígito coloca o separador (HH:MM, MM/AAAA) sozinho."""
+    if not sys.stdin.isatty():
+        return input(mensagem)
+
+    print(mensagem, end="", flush=True)
+    digitos = texto = ""
+    while True:
+        tecla = msvcrt.getwch()
+        if tecla == "\r":
+            print()
+            return texto
+        if tecla == "\x03":  # Ctrl+C
+            raise KeyboardInterrupt
+        if tecla in "\x00\xe0":  # setas e teclas de função enviam um segundo código
+            if msvcrt.kbhit():
+                msvcrt.getwch()
+            continue
+        if tecla == "\b":
+            digitos = digitos[:-1]
+        elif tecla in "0123456789" and len(digitos) < max_digitos:
+            digitos += tecla
+        else:
+            continue
+        apagar = "\b \b" * len(texto)
+        texto = digitos if len(digitos) < 3 else f"{digitos[:2]}{separador}{digitos[2:]}"
+        print(apagar + texto, end="", flush=True)
+
+def pedir_dia(mes):
+    ano, numero = map(int, mes.split("-"))
+    ultimo = calendar.monthrange(ano, numero)[1]
+    while True:
+        dia = ler_com_mascara(f"Digite o dia (1-{ultimo}): ", max_digitos=2).strip()
+        if dia.isdecimal() and 1 <= int(dia) <= ultimo:
+            return int(dia)
+        print(f"⚠ Dia inválido! Digite um número de 1 a {ultimo}.")
+
+def pedir_funcionario():
+    cadastrados = listar_funcionarios()
+    if cadastrados:
+        print("\nFuncionários já cadastrados:")
+        for i, nome in enumerate(cadastrados, 1):
+            print(f"  {i} - {nome}")
+    pergunta = "Número da lista ou nome de um novo funcionário: " if cadastrados else "Nome do funcionário: "
+    while True:
+        nome = " ".join(input(pergunta).split())
+        if nome.isdecimal():
+            if 1 <= int(nome) <= len(cadastrados):
+                return cadastrados[int(nome) - 1]
+            print("⚠ Esse número não está na lista.")
+            continue
+        if not nome:
+            print("⚠ O nome não pode ficar vazio.")
+            continue
+        try:
+            nome.encode("latin-1")
+        except UnicodeEncodeError:
+            print("⚠ O nome tem um caractere que o PDF não aceita.")
+            continue
+        # "ana silva" e "Ana Silva" são a mesma pessoa
+        for existente in cadastrados:
+            if existente.casefold() == nome.casefold():
+                return existente
+        return nome
+
+def pedir_mes():
+    """Devolve o mês no formato AAAA-MM."""
+    atual = date.today().strftime("%m/%Y")
+    while True:
+        texto = ler_com_mascara(f"Mês/ano (MM/AAAA, Enter = {atual}): ", max_digitos=6, separador="/").strip() or atual
+        if re.fullmatch(r"(0[1-9]|1[0-2])/20[0-9]{2}", texto):
+            return f"{texto[3:]}-{texto[:2]}"
+        print("⚠ Mês inválido! Digite no formato MM/AAAA (ex: 03/2026).")
+
+def mes_por_extenso(mes):
+    return f"{mes[5:]}/{mes[:4]}"
+
+def abrir_ficha():
+    funcionario = pedir_funcionario()
+    mes = pedir_mes()
+    carregar_dias(funcionario, mes)
+    print(f"✅ {funcionario}, {mes_por_extenso(mes)}: {len(dias)} dia(s) já lançado(s).")
+    return funcionario, mes
+
+def input_horario(mensagem, aceita_status=False):
     padrao = re.compile(r'^\d{2}:\d{2}$')
     while True:
-        entrada = input(mensagem).strip()
-        if entrada == "FOLGA":
-            return "FOLGA"
-        elif entrada == "ATESTADO":
-            return "ATESTADO"
-        elif entrada == "FALTA":
-            return "FALTA"
+        entrada = (input(mensagem) if aceita_status else ler_com_mascara(mensagem)).strip()
+        if aceita_status and entrada in ("FOLGA", "ATESTADO", "FALTA"):
+            return entrada
         if not padrao.match(entrada):
             print("⚠ Formato inválido! Digite no formato HH:MM (ex: 08:30).")
             continue
@@ -113,10 +350,11 @@ def mostrar_tabela():
             f"{reg['extras']//60}h{reg['extras']%60:02d}",
             f"{reg['faltas']//60}h{reg['faltas']%60:02d}",
             f"{reg['noturno']//60}h{reg['noturno']%60:02d}",
+            f"{reg['extra_noturno']//60}h{reg['extra_noturno']%60:02d}",
             f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-"
         ])
     print(tabulate(tabela, headers=["Dia","Status","Entrada","Saída Int.","Volta Int.","Saída Final",
-                                    "Trabalhadas","Extras","Faltas","Noturno","Horas 100%"], tablefmt="grid"))
+                                    "Trabalhadas","Extras","Faltas","Noturno","Extra Not.","Horas 100%"], tablefmt="grid"))
 
 class PDF(FPDF):
     def header(self):
@@ -129,20 +367,22 @@ class PDF(FPDF):
         self.set_font("Arial", "I", 8)
         self.cell(0, 10, f"Página {self.page_no()}", 0, 0, "C")
 
-def gerar_pdf(funcionario, nome_arquivo=None):
+def gerar_pdf(funcionario, mes, nome_arquivo=None):
+    """Gera o PDF e devolve True, ou avisa o motivo e devolve False se não conseguir salvar."""
     if nome_arquivo is None:
-        nome_arquivo = f"ficha_ponto_{funcionario.replace(' ', '_')}.pdf"
+        nome_arquivo = "ficha_ponto_" + re.sub(r'[\\/:*?"<>|\s]', "_", funcionario) + f"_{mes}.pdf"
 
     pdf = PDF()
     pdf.add_page()
 
     pdf.set_font("Arial", size=9)
-    pdf.cell(200, 8, f"Funcionário: {funcionario}", ln=True, align="L")
+    pdf.cell(200, 6, f"Funcionário: {funcionario}", ln=True, align="L")
+    pdf.cell(200, 6, f"Mês: {mes_por_extenso(mes)}", ln=True, align="L")
     pdf.ln(2)
 
     colunas = ["Dia","Status","Entrada","Saída Int.","Volta Int.","Saída Final",
-               "Trabalhadas","Extras","Faltas","Noturno","Horas 100%"]
-    larguras = [10, 20, 15, 17, 17, 17, 22, 17, 17, 17, 22]
+               "Trabalhadas","Extras","Faltas","Noturno","Extra Not.","Horas 100%"]
+    larguras = [10, 18, 14, 16, 16, 16, 19, 15, 15, 15, 17, 19]
 
     def formatar_hora(h):
         if isinstance(h, time):
@@ -162,7 +402,7 @@ def gerar_pdf(funcionario, nome_arquivo=None):
 
     cabecalho()
 
-    total_trab = total_ext = total_falt = total_not = total_100 = 0
+    total_trab = total_ext = total_falt = total_not = total_ext_not = total_100 = 0
     qtd_feriados = qtd_folgas = 0
     fill = False
 
@@ -189,6 +429,7 @@ def gerar_pdf(funcionario, nome_arquivo=None):
             f"{reg['extras']//60}h{reg['extras']%60:02d}",
             f"{reg['faltas']//60}h{reg['faltas']%60:02d}",
             f"{reg['noturno']//60}h{reg['noturno']%60:02d}",
+            f"{reg['extra_noturno']//60}h{reg['extra_noturno']%60:02d}",
             f"{reg['horas_100']//60}h{reg['horas_100']%60:02d}" if reg['horas_100'] > 0 else "-"
         ]
 
@@ -196,6 +437,7 @@ def gerar_pdf(funcionario, nome_arquivo=None):
         total_ext += reg['extras']
         total_falt += reg['faltas']
         total_not += reg['noturno']
+        total_ext_not += reg['extra_noturno']
         total_100 += reg['horas_100']
 
         pdf.set_fill_color(240, 240, 240) if fill else pdf.set_fill_color(255, 255, 255)
@@ -212,79 +454,90 @@ def gerar_pdf(funcionario, nome_arquivo=None):
     pdf.cell(0, 6, f"Total Extras: {total_ext//60}h{total_ext%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Faltas: {total_falt//60}h{total_falt%60:02d}", ln=True)
     pdf.cell(0, 6, f"Total Noturno: {total_not//60}h{total_not%60:02d}", ln=True)
+    pdf.cell(0, 6, f"Total Extra Noturno (já incluído em Extras): {total_ext_not//60}h{total_ext_not%60:02d}", ln=True)
     pdf.cell(0, 6, f"Horas 100% (Feriados): {total_100//60}h{total_100%60:02d}", ln=True)
     pdf.cell(0, 6, f"Dias de Feriado Trabalhados: {qtd_feriados}", ln=True)
     pdf.cell(0, 6, f"Dias de Folga: {qtd_folgas}", ln=True)
 
-    pdf.output(nome_arquivo)
+    try:
+        # Monta tudo antes de abrir o arquivo, para não estragar um PDF já existente
+        conteudo = pdf.output(dest="S").encode("latin-1")
+        with open(nome_arquivo, "wb") as arq:
+            arq.write(conteudo)
+    except OSError as erro:
+        print(f"⚠ Não foi possível salvar {nome_arquivo}: {erro.strerror}")
+        print("  Se o PDF estiver aberto, feche-o. Os dias continuam salvos, tente de novo.")
+        return False
     print(f"\n✅ PDF gerado: {nome_arquivo}")
+    return True
 
 # Loop Principal
+funcionario, mes = abrir_ficha()
 while True:
-    print("\n=== MENU ===")
+    print(f"\n=== MENU - {funcionario} - {mes_por_extenso(mes)} ===")
     print("1 - Inserir/editar um dia")
     print("2 - Mostrar tabela")
     print("3 - Gerar PDF e sair")
     print("4 - Definir feriados")
+    print("5 - Trocar funcionário ou mês")
+    print("6 - Apagar um dia")
+    print("7 - Sair")
     opcao = input("Escolha: ")
 
     if opcao == "1":
-        dia = int(input("Digite o dia (1-31): "))
-        entrada = input_horario("  Entrada (HH:MM) ou digite 'FOLGA', 'ATESTADO' ou 'FALTA': ")
+        dia = pedir_dia(mes)
+        entrada = input_horario("  Entrada (HH:MM) ou digite 'FOLGA', 'ATESTADO' ou 'FALTA': ", aceita_status=True)
 
-        if entrada == "FOLGA":
-            dias[dia] = {
-                "status": "FOLGA",
+        ref = pedir_referencia()
+        turno = REFERENCIAS[ref]
+
+        if entrada in ("FOLGA", "ATESTADO", "FALTA"):
+            falta = entrada == "FALTA"
+            registro = {
+                "status": entrada,
                 "entrada": "-","saida_int": "-","volta_int": "-","saida_final": "-",
-                "trabalhados": 440,"extras": 0,"faltas": 0,"noturno": 0,"horas_100": 0
+                "trabalhados": 0 if falta else turno["jornada"],"extras": 0,
+                "faltas": turno["jornada"] if falta else 0,
+                "noturno": 0,"extra_noturno": 0,"horas_100": 0
             }
-            print(f"✅ Dia {dia:02d} marcado como FOLGA.")
-        elif entrada == "ATESTADO":
-            dias[dia] = {
-                "status": "ATESTADO",
-                "entrada": "-","saida_int": "-","volta_int": "-","saida_final": "-",
-                "trabalhados": 440,"extras": 0,"faltas": 0,"noturno": 0,"horas_100": 0
-            }
-            print(f"✅ Dia {dia:02d} marcado como ATESTADO.")
-        elif entrada == "FALTA":
-            dias[dia] = {
-                "status": "FALTA",
-                "entrada": "-","saida_int": "-","volta_int": "-","saida_final": "-",
-                "trabalhados": 0,"extras": 0,"faltas": 440,"noturno": 0,"horas_100": 0
-            }
-            print(f"✅ Dia {dia:02d} marcado como FALTA.")
+            if salvar_dias(funcionario, mes, {dia: registro}):
+                print(f"✅ Dia {dia:02d} marcado como {entrada}.")
         else:
-            ref = pedir_referencia()
             print("Referência escolhida:", ref)
-            entrada_ref = datetime.now().replace(
-                hour=REFERENCIAS[ref]["entrada_ref"][0],
-                minute=REFERENCIAS[ref]["entrada_ref"][1],
-                second=0, microsecond=0
-            )
-            saida_ref = datetime.now().replace(
-                hour=REFERENCIAS[ref]["saida_ref"][0],
-                minute=REFERENCIAS[ref]["saida_ref"][1],
-                second=0, microsecond=0
-            )
-
-            saida_int = input_horario("  Saída Intervalo (HH:MM): ")
-            volta_int = input_horario("  Volta Intervalo (HH:MM): ")
+            if turno["intervalo"]:
+                saida_int = input_horario("  Saída Intervalo (HH:MM): ")
+                volta_int = input_horario("  Volta Intervalo (HH:MM): ")
+            else:
+                saida_int = volta_int = "-"
             saida_final = input_horario("  Saída Final (HH:MM): ")
 
-            e = converter(entrada)
-            si = converter(saida_int)
-            vi = converter(volta_int)
-            sf = converter(saida_final)
+            entrada_ref = converter(turno["entrada_ref"])
+            saida_ref = apos(converter(turno["saida_ref"]), entrada_ref)
 
-            trab, ext, falt, noturno = calcular_dia(e, si, vi, sf, entrada_ref, saida_ref)
-            
-            dias[dia] = {
+            # Entrada no dia mais próximo da referência (ex: turno 00:00, chegada 23:55)
+            e = converter(entrada)
+            if e - entrada_ref > timedelta(hours=12):
+                e -= timedelta(days=1)
+            elif entrada_ref - e > timedelta(hours=12):
+                e += timedelta(days=1)
+            if turno["intervalo"]:
+                si = apos(converter(saida_int).replace(year=e.year, month=e.month, day=e.day), e)
+                vi = apos(converter(volta_int).replace(year=si.year, month=si.month, day=si.day), si)
+            else:
+                # Sem intervalo: o dia inteiro conta como o segundo período
+                si = vi = e
+            sf = apos(converter(saida_final).replace(year=vi.year, month=vi.month, day=vi.day), vi)
+
+            trab, ext, falt, noturno, ext_not = calcular_dia(e, si, vi, sf, entrada_ref, saida_ref, turno["intervalo"])
+
+            registro = {
                 "status": "NORMAL",
                 "entrada": entrada,"saida_int": saida_int,"volta_int": volta_int,"saida_final": saida_final,
-                "trabalhados": trab,"extras": ext,"faltas": falt,"noturno": noturno,
+                "trabalhados": trab,"extras": ext,"faltas": falt,"noturno": noturno,"extra_noturno": ext_not,
                 "horas_100": 0
             }
-            print(f"✅ Dia {dia:02d} salvo com sucesso.")
+            if salvar_dias(funcionario, mes, {dia: registro}):
+                print(f"✅ Dia {dia:02d} salvo com sucesso.")
 
     elif opcao == "2":
         if dias:
@@ -294,8 +547,9 @@ while True:
 
     elif opcao == "3":
         if dias:
-            funcionario = input("Digite o nome do funcionário: ")
-            gerar_pdf(funcionario)
+            if gerar_pdf(funcionario, mes):
+                input("Pressione Enter para sair.")
+                break
         else:
             print("⚠ Nenhum dado para gerar PDF.")
 
@@ -306,15 +560,35 @@ while True:
         entrada = input("Digite os dias de feriado (ex: 1,7,15): ").strip()
         if entrada:
             feriados = [int(d.strip()) for d in entrada.split(",") if d.strip().isdigit()]
-            for dia in feriados:
-                if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]:
-                    dias[dia]["status"] = "FERIADO"
-                    dias[dia]["horas_100"] = dias[dia]["trabalhados"]
-                    dias[dia]["extras"] = 0
-                    dias[dia]["faltas"] = 0
-            print(f"✅ Dias {feriados} marcados como FERIADO.")
+            novos = {
+                dia: {**dias[dia], "status": "FERIADO", "horas_100": dias[dia]["trabalhados"],
+                      "extras": 0, "extra_noturno": 0, "faltas": 0}
+                for dia in feriados
+                if dia in dias and dias[dia]["status"] not in ["FOLGA", "ATESTADO", "FALTA"]
+            }
+            if novos and salvar_dias(funcionario, mes, novos):
+                print(f"✅ Dias marcados como FERIADO: {', '.join(map(str, novos))}.")
+            ignorados = [str(dia) for dia in feriados if dia not in novos]
+            if ignorados:
+                print(f"⚠ Não marcados (sem horário lançado): {', '.join(ignorados)}.")
         else:
             print("⚠ Nenhum dia informado.")
+
+    elif opcao == "5":
+        funcionario, mes = abrir_ficha()
+
+    elif opcao == "6":
+        dia = pedir_dia(mes)
+        if dia not in dias:
+            print(f"⚠ O dia {dia:02d} não está lançado.")
+        elif input(f"Apagar o dia {dia:02d} ({dias[dia]['status']})? Digite S para confirmar: ").strip().upper() == "S":
+            if apagar_dia(funcionario, mes, dia):
+                print(f"✅ Dia {dia:02d} apagado.")
+        else:
+            print("Nada foi apagado.")
+
+    elif opcao == "7":
+        break
 
     else:
         print("⚠ Opção inválida.")
